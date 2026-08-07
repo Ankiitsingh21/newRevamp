@@ -25,14 +25,7 @@ export const updateProfile = async (req: Request, res: Response) => {
 
 // ───────────── Education ─────────────
 export const addEducation = async (req: Request, res: Response) => {
-  const { qualificationId, institute, passoutYear, score } = req.body;
-  const result = await svc.addEducation(
-    req.currentUser!.id,
-    qualificationId,
-    institute,
-    passoutYear,
-    score,
-  );
+  const result = await svc.addEducation(req.currentUser!.id, req.body);
   res.status(201).send({ success: true, data: result });
 };
 

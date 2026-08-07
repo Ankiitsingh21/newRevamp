@@ -23,10 +23,8 @@ router.post(
     body("password")
       .isLength({ min: 6 })
       .withMessage("Password must be 6+ chars"),
-    body("industryIds")
-      .isArray({ min: 1 })
-      .withMessage("At least one category is required"),
-    body("industryIds.*").isInt().withMessage("Category ids must be numbers"),
+    body("industryIds").optional().isArray(),
+    body("industryIds.*").optional().isInt(),
   ],
   validateRequest,
   ctrl.createRecruiter,
@@ -46,6 +44,34 @@ router.get(
   ctrl.getRecruiter,
 );
 
+router.get(
+  "/recruiters/:id/full",
+  requireAuth,
+  requireRole("super_admin"),
+  ctrl.getRecruiterFullDetail,
+);
+
+router.get(
+  "/workers/:id/full",
+  requireAuth,
+  requireRole("super_admin"),
+  ctrl.getWorkerFullDetail,
+);
+
+router.get(
+  "/jobs",
+  requireAuth,
+  requireRole("super_admin"),
+  ctrl.listAllJobsWithStats,
+);
+
+router.get(
+  "/jobs/:id/stats",
+  requireAuth,
+  requireRole("super_admin"),
+  ctrl.getJobStats,
+);
+
 router.delete(
   "/recruiters/:id",
   requireAuth,
@@ -58,6 +84,15 @@ router.patch(
   requireAuth,
   requireRole("super_admin"),
   ctrl.updateRecruiter,
+);
+
+router.patch(
+  "/recruiters/:id/password",
+  requireAuth,
+  requireRole("super_admin"),
+  [body("newPassword").isLength({ min: 6 })],
+  validateRequest,
+  ctrl.resetRecruiterPassword,
 );
 
 router.patch(
@@ -91,7 +126,6 @@ router.patch(
 // NOTE: the old `/internal/recruiter-categories/:userId` route is gone.
 // It only existed so Auth Service could fetch a recruiter's categories at
 // login time to bake into the JWT. Categories are now checked live via a
-// join wherever they matter — see job.middlewares.categoryGuard and
-// worker.service.searchWorkers.
+// join wherever they matter.
 
 export default router;

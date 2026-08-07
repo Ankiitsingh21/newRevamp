@@ -193,7 +193,6 @@ export class JobRepository {
       jobRoleName,
       wageMin,
       wageMax,
-      wageType,
       ...rest
     } = data;
 

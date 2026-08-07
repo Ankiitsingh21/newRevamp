@@ -5,6 +5,11 @@ import * as masterDataSvc from "../master-data/master-data.service";
 const repo = new WorkerRepository();
 
 const LOCATION_FIELDS = ["state", "city", "locality"] as const;
+const INSTITUTE_REQUIRED_LEVELS = new Set([
+  "DIPLOMA",
+  "GRADUATE",
+  "POST_GRADUATE",
+]);
 
 async function resolveLocationUpdate(body: Record<string, any>) {
   const provided = LOCATION_FIELDS.filter((f) => body[f] !== undefined);
@@ -35,8 +40,21 @@ export const createProfile = async (
   const existing = await repo.findByUserId(userId);
   if (existing) throw new BadRequestError("Profile already exists");
 
+  const data = pickProfileScalars(body);
   const locationData = await resolveLocationUpdate(body);
-  return repo.createProfile(userId, locationData);
+  if (data.dob) data.dob = new Date(data.dob);
+  Object.assign(data, locationData);
+
+  const profile = await repo.createProfile(userId, data);
+  if (body.preferredLocationIds)
+    await repo.replacePreferredLocations(profile.id, body.preferredLocationIds);
+  if (body.preferredIndustryIds)
+    await repo.replacePreferredIndustries(
+      profile.id,
+      body.preferredIndustryIds,
+    );
+
+  return repo.findByUserIdFull(userId);
 };
 
 export const getOwnProfile = async (userId: string) => {
@@ -62,8 +80,22 @@ const SCALAR_FIELDS = [
   "expectedSalaryMax",
   "jobType",
   "availability",
+  "workingStatus",
+  "noticePeriodDays",
+  "jobPreference",
+  "maritalStatus",
+  "category",
+  "isFresher",
   "resumeUrl",
 ];
+
+const pickProfileScalars = (body: Record<string, any>) => {
+  const data: Record<string, any> = {};
+  for (const key of SCALAR_FIELDS) {
+    if (body[key] !== undefined) data[key] = body[key];
+  }
+  return data;
+};
 
 export const updateProfile = async (
   userId: string,
@@ -72,10 +104,7 @@ export const updateProfile = async (
   const profile = await repo.findByUserId(userId);
   if (!profile) throw new NotFoundError("Profile not found — create it first");
 
-  const data: Record<string, any> = {};
-  for (const key of SCALAR_FIELDS) {
-    if (body[key] !== undefined) data[key] = body[key];
-  }
+  const data = pickProfileScalars(body);
   if (data.dob) data.dob = new Date(data.dob);
 
   Object.assign(data, await resolveLocationUpdate(body));
@@ -116,18 +145,24 @@ export const updateProfile = async (
 // ───────────── Education ─────────────
 export const addEducation = async (
   userId: string,
-  qualificationId: number,
-  institute?: string,
-  passoutYear?: number,
-  score?: string,
+  body: {
+    qualificationId?: number;
+    qualificationName?: string;
+    level?: string;
+    institute?: string;
+    passoutYear?: number;
+    score?: string;
+  },
 ) => {
   const profile = await repo.findByUserId(userId);
   if (!profile) throw new NotFoundError("Profile not found — create it first");
+  const qualification = await resolveQualification(body);
+  validateInstitute(qualification.level, body.institute);
   return repo.addEducation(profile.id, {
-    qualificationId,
-    institute,
-    passoutYear,
-    score,
+    qualificationId: qualification.id,
+    institute: body.institute,
+    passoutYear: body.passoutYear,
+    score: body.score,
   });
 };
 
@@ -142,7 +177,29 @@ export const updateEducation = async (
   const education = await repo.findEducation(profile.id, educationId);
   if (!education) throw new NotFoundError("Education entry not found");
 
-  return repo.updateEducation(educationId, data);
+  const nextData = { ...data };
+  delete nextData.qualificationName;
+  delete nextData.level;
+
+  let qualificationId = education.qualificationId;
+  if (
+    data.qualificationId !== undefined ||
+    data.qualificationName !== undefined
+  ) {
+    const qualification = await resolveQualification(data);
+    qualificationId = qualification.id;
+    nextData.qualificationId = qualification.id;
+  }
+
+  const qualification =
+    await masterDataSvc.findQualificationById(qualificationId);
+  if (!qualification) throw new BadRequestError("Qualification not found");
+  validateInstitute(
+    qualification.level,
+    nextData.institute ?? education.institute,
+  );
+
+  return repo.updateEducation(educationId, nextData);
 };
 
 export const deleteEducation = async (userId: string, educationId: string) => {
@@ -168,6 +225,13 @@ export const addExperience = async (
 ) => {
   const profile = await repo.findByUserId(userId);
   if (!profile) throw new NotFoundError("Profile not found — create it first");
+  if (profile.isFresher) {
+    throw new BadRequestError(
+      "Fresher profiles cannot add work experience - update isFresher to false first",
+    );
+  }
+  // isFresher=false does not require an existing experience row; workers can
+  // fill experience incrementally after choosing the non-fresher path.
 
   return repo.addExperience(profile.id, {
     companyName,
@@ -177,6 +241,36 @@ export const addExperience = async (
     isCurrent: !!isCurrent,
     description,
   });
+};
+
+const resolveQualification = async (body: {
+  qualificationId?: number;
+  qualificationName?: string;
+  level?: string;
+}) => {
+  if (body.qualificationId !== undefined) {
+    const qualification = await masterDataSvc.findQualificationById(
+      Number(body.qualificationId),
+    );
+    if (!qualification) throw new BadRequestError("Qualification not found");
+    return qualification;
+  }
+
+  if (!body.qualificationName || body.level !== "ANY") {
+    throw new BadRequestError(
+      "qualificationName is only allowed with level ANY",
+    );
+  }
+
+  return masterDataSvc.findOrCreateQualification(body.qualificationName, "ANY");
+};
+
+const validateInstitute = (level: string, institute?: string | null) => {
+  if (INSTITUTE_REQUIRED_LEVELS.has(level) && !String(institute ?? "").trim()) {
+    throw new BadRequestError(
+      "institute is required for this qualification level",
+    );
+  }
 };
 
 export const updateExperience = async (

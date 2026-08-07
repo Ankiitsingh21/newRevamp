@@ -4,6 +4,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from "../../common/errors";
+import * as masterDataSvc from "../master-data/master-data.service";
 
 const repo = new JobRepository();
 
@@ -17,47 +18,140 @@ export const createJob = async (
   postedBy: string,
   body: Record<string, any>,
 ) => {
+  const data = await resolveJobPayload(body, true);
+  return repo.create(postedBy, data as any);
+};
+
+const resolveJobPayload = async (
+  body: Record<string, any>,
+  requireCreateFields = false,
+) => {
   const {
-    title,
     description,
     responsibilities,
-    requirements,
-    benefits,
     industryId,
+    industryName,
     functionId,
+    functionName,
     jobRoleId,
+    jobRoleName,
     locationId,
-    wageMin,
-    wageMax,
-    wageType,
+    dailyWageMin,
+    dailyWageMax,
+    monthlyWageMin,
+    monthlyWageMax,
+    yearlyWageMin,
+    yearlyWageMax,
     shiftType,
     jobType,
     headcountRequired,
     minExperienceMonths,
+    maxExperienceMonths,
+    freshersOnly,
+    gender,
+    workingDays,
+    workingStatus,
     skillIds,
     qualificationIds,
+    benefitNames,
+    assetNames,
   } = body;
 
-  return repo.create(postedBy, {
-    title,
-    description,
-    responsibilities: Array.isArray(responsibilities) ? responsibilities : [],
-    requirements: Array.isArray(requirements) ? requirements : [],
-    benefits: Array.isArray(benefits) ? benefits : [],
-    industryId,
-    functionId,
-    jobRoleId,
-    locationId,
-    wageMin,
-    wageMax,
-    wageType,
-    shiftType,
-    jobType,
-    headcountRequired,
-    minExperienceMonths: minExperienceMonths ?? 0,
-    skillIds,
-    qualificationIds,
-  });
+  const resolvedIndustryId =
+    industryId ??
+    (industryName
+      ? (await masterDataSvc.findOrCreateIndustry(industryName)).id
+      : undefined);
+  if (requireCreateFields && !resolvedIndustryId) {
+    throw new BadRequestError("industryId or industryName is required");
+  }
+
+  const resolvedFunctionId =
+    functionId ??
+    (functionName
+      ? (await masterDataSvc.findOrCreateFunction(functionName)).id
+      : undefined);
+
+  const resolvedJobRoleId =
+    jobRoleId ??
+    (jobRoleName
+      ? (
+          await masterDataSvc.findOrCreateJobRole(
+            jobRoleName,
+            resolvedFunctionId,
+          )
+        ).id
+      : undefined);
+  if (requireCreateFields && !resolvedJobRoleId) {
+    throw new BadRequestError("jobRoleId or jobRoleName is required");
+  }
+
+  const benefitIds = Array.isArray(benefitNames)
+    ? await Promise.all(
+        benefitNames.map((n: string) =>
+          masterDataSvc.findOrCreateBenefit(n).then((b) => b.id),
+        ),
+      )
+    : undefined;
+  const assetIds = Array.isArray(assetNames)
+    ? await Promise.all(
+        assetNames.map((n: string) =>
+          masterDataSvc.findOrCreateAsset(n).then((a) => a.id),
+        ),
+      )
+    : undefined;
+
+  const data: Record<string, any> = {};
+  const assign = (key: string, value: any) => {
+    if (value !== undefined) data[key] = value;
+  };
+
+  assign("description", description);
+  assign(
+    "responsibilities",
+    responsibilities === undefined
+      ? requireCreateFields
+        ? []
+        : undefined
+      : Array.isArray(responsibilities)
+        ? responsibilities
+        : [],
+  );
+  assign("industryId", resolvedIndustryId);
+  assign("functionId", resolvedFunctionId);
+  assign("jobRoleId", resolvedJobRoleId);
+  assign("locationId", locationId);
+  assign("dailyWageMin", dailyWageMin);
+  assign("dailyWageMax", dailyWageMax);
+  assign("monthlyWageMin", monthlyWageMin);
+  assign("monthlyWageMax", monthlyWageMax);
+  assign("yearlyWageMin", yearlyWageMin);
+  assign("yearlyWageMax", yearlyWageMax);
+  assign("shiftType", shiftType);
+  assign("jobType", jobType);
+  assign("headcountRequired", headcountRequired);
+  assign("minExperienceMonths", freshersOnly ? undefined : minExperienceMonths);
+  assign("maxExperienceMonths", freshersOnly ? undefined : maxExperienceMonths);
+  assign(
+    "freshersOnly",
+    freshersOnly === undefined ? undefined : !!freshersOnly,
+  );
+  assign("gender", gender);
+  assign("workingDays", workingDays);
+  assign("workingStatus", workingStatus);
+  assign("skillIds", skillIds);
+  assign("qualificationIds", qualificationIds);
+  assign("benefitIds", benefitIds);
+  assign("assetIds", assetIds);
+
+  if (requireCreateFields && data.minExperienceMonths === undefined) {
+    data.minExperienceMonths = data.freshersOnly ? undefined : 0;
+  }
+  if (requireCreateFields && data.freshersOnly === undefined) {
+    data.freshersOnly = false;
+  }
+
+  return data;
 };
 
 // Role-aware listing:
@@ -108,7 +202,7 @@ export const updateJob = async (
 ) => {
   const job = await getJob(id);
   assertOwnerOrAdmin(job, currentUser);
-  return repo.update(id, data);
+  return repo.update(id, await resolveJobPayload(data));
 };
 
 export const updateJobStatus = async (

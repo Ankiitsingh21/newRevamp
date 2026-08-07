@@ -172,7 +172,7 @@ export class AdminRepository {
         await tx.user.update({ where: { id: data.userId }, data: userData });
       }
 
-      if (data.industryIds?.length) {
+      if (data.industryIds !== undefined) {
         await tx.recruiterCategory.deleteMany({ where: { recruiterId: id } });
         await tx.recruiterCategory.createMany({
           data: data.industryIds.map((industryId) => ({
@@ -216,5 +216,110 @@ export class AdminRepository {
       prisma.recruiter.delete({ where: { id: recruiterId } }),
       prisma.user.delete({ where: { id: userId } }),
     ]);
+  }
+
+  updateUserPassword(userId: string, passwordHash: string) {
+    return prisma.user.update({
+      where: { id: userId },
+      data: { passwordHash },
+    });
+  }
+
+  findWorkerFullDetail(id: string) {
+    return prisma.workerProfile.findUnique({
+      where: { id },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            phone: true,
+            isActive: true,
+            createdAt: true,
+            applications: {
+              include: {
+                job: { include: { jobRole: true } },
+              },
+              orderBy: { appliedAt: "desc" },
+            },
+          },
+        },
+        education: { include: { qualification: true } },
+        experience: true,
+        skills: { include: { skill: true } },
+        languages: { include: { language: true } },
+        preferredLocations: { include: { location: true } },
+        preferredIndustries: { include: { industry: true } },
+      },
+    });
+  }
+
+  findRecruiterFullDetail(id: string) {
+    return prisma.recruiter.findUnique({
+      where: { id },
+      include: {
+        categories: { include: { industry: true } },
+        user: {
+          select: {
+            id: true,
+            email: true,
+            phone: true,
+            isActive: true,
+            createdAt: true,
+            jobsPosted: {
+              include: {
+                jobRole: true,
+                applications: { select: { status: true } },
+              },
+              orderBy: { createdAt: "desc" },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  listAllJobsWithApplications() {
+    return prisma.job.findMany({
+      orderBy: { createdAt: "desc" },
+      include: {
+        jobRole: true,
+        poster: {
+          select: {
+            email: true,
+            recruiter: { select: { name: true, email: true } },
+          },
+        },
+        applications: { select: { status: true } },
+      },
+    });
+  }
+
+  findJobWithApplicants(jobId: string) {
+    return prisma.job.findUnique({
+      where: { id: jobId },
+      include: {
+        jobRole: true,
+        poster: {
+          select: {
+            email: true,
+            recruiter: { select: { name: true, email: true } },
+          },
+        },
+        applications: {
+          include: {
+            worker: {
+              select: {
+                id: true,
+                email: true,
+                phone: true,
+                workerProfile: { select: { id: true, name: true } },
+              },
+            },
+          },
+          orderBy: { appliedAt: "desc" },
+        },
+      },
+    });
   }
 }

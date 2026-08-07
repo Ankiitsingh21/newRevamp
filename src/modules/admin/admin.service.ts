@@ -2,7 +2,6 @@ import { prisma } from "../../config/db";
 import { AdminRepository } from "./admin.repository";
 import { Password } from "../../utils/password";
 import { BadRequestError, NotFoundError } from "../../common/errors";
-import { sendEmail } from "../notification/email.service";
 
 const repo = new AdminRepository();
 
@@ -20,7 +19,7 @@ export const createRecruiter = async (
   phone: string | undefined,
   password: string,
   createdById: string,
-  industryIds: number[],
+  industryIds: number[] = [],
 ) => {
   const normalizedEmail = email.trim().toLowerCase();
   const normalizedPhone = phone?.trim() || undefined;
@@ -49,7 +48,7 @@ export const createRecruiter = async (
       name,
       email: normalizedEmail,
       createdById,
-      industryIds,
+      industryIds: industryIds ?? [],
     });
   });
 
@@ -105,10 +104,6 @@ export const updateRecruiter = async (
   const name = data.name?.trim();
   const email = data.email?.trim().toLowerCase();
   const phone = data.phone?.trim() || null;
-  if (data.industryIds !== undefined && data.industryIds.length === 0) {
-    throw new BadRequestError("At least one category is required");
-  }
-
   if (email && email !== recruiter.user.email) {
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing && existing.id !== recruiter.user.id) {
@@ -164,3 +159,73 @@ export const replaceCategories = async (
 // ───────────── Activate / deactivate ─────────────
 export const setRecruiterActive = (id: string, isActive: boolean) =>
   repo.setRecruiterActive(id, isActive);
+
+export const resetRecruiterPassword = async (
+  id: string,
+  newPassword: string,
+) => {
+  const recruiter = await repo.findRecruiterById(id);
+  if (!recruiter) throw new NotFoundError("Recruiter not found");
+
+  const passwordHash = await Password.toHash(newPassword);
+  await repo.updateUserPassword(recruiter.user.id, passwordHash);
+  return { success: true };
+};
+
+const tallyStatuses = (applications: { status: string }[]) => ({
+  applied: applications.filter((a) => a.status === "applied").length,
+  accepted: applications.filter((a) => a.status === "accepted").length,
+  rejected: applications.filter((a) => a.status === "rejected").length,
+});
+
+export const getWorkerFullDetail = async (id: string) => {
+  const worker = await repo.findWorkerFullDetail(id);
+  if (!worker) throw new NotFoundError("Worker not found");
+  return worker;
+};
+
+export const getRecruiterFullDetail = async (id: string) => {
+  const recruiter = await repo.findRecruiterFullDetail(id);
+  if (!recruiter) throw new NotFoundError("Recruiter not found");
+  return {
+    ...recruiter,
+    user: {
+      ...recruiter.user,
+      jobsPosted: recruiter.user.jobsPosted.map((job) => ({
+        ...job,
+        applicationStats: tallyStatuses(job.applications),
+      })),
+    },
+  };
+};
+
+export const listAllJobsWithStats = async () => {
+  const jobs = await repo.listAllJobsWithApplications();
+  return jobs.map((job) => ({
+    ...job,
+    postedByRecruiter: job.poster.recruiter ?? {
+      name: job.poster.email,
+      email: job.poster.email,
+    },
+    applicationStats: tallyStatuses(job.applications),
+  }));
+};
+
+export const getJobStats = async (jobId: string) => {
+  const job = await repo.findJobWithApplicants(jobId);
+  if (!job) throw new NotFoundError("Job not found");
+
+  return {
+    ...job,
+    applicationStats: tallyStatuses(job.applications),
+    applicants: job.applications.map((application) => ({
+      id: application.id,
+      status: application.status,
+      appliedAt: application.appliedAt,
+      worker: application.worker.workerProfile ?? {
+        id: application.worker.id,
+        name: application.worker.email,
+      },
+    })),
+  };
+};
