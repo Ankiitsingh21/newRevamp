@@ -339,16 +339,10 @@ export const searchWorkers = async (
     ];
   }
 
-  if (currentUser.role === "recruiter") {
-    const assigned = await repo.getRecruiterAssignedIndustryIds(currentUser.id);
-    const industryIds = assigned.map((a) => a.industryId);
-    // A recruiter with zero assigned categories sees zero workers, rather
-    // than an unfiltered `in: []` which Prisma/Postgres would otherwise
-    // treat as "match nothing" anyway — `-1` just makes that explicit.
-    where.preferredIndustries = {
-      some: { industryId: { in: industryIds.length ? industryIds : [-1] } },
-    };
-  }
+  // Recruiter category assignment is no longer an access boundary for job
+  // posting, so worker search follows the same rule: recruiters can search
+  // across workers and narrow with explicit filters instead of being hidden
+  // behind legacy industry assignments.
 
   return repo.searchWorkers(where);
 };
